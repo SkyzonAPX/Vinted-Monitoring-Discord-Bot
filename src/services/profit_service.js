@@ -88,16 +88,20 @@ export function parseListing(raw) {
         title,
         brand: box.first_line && box.first_line !== title ? box.first_line : "",
         size: parseSecondLine(box.second_line).size,
+        condition: parseSecondLine(box.second_line).status,
         colors: detectColors(title),
     };
 }
 
-const CRITERIA_ORDER = ["brand", "size", "color"]; // drop first: color, then size
+// Drop first (least reliable signal first): color, then condition, then size.
+// Brand stays required when known (H&M won't compare with Louis Vuitton).
+const CRITERIA_ORDER = ["brand", "size", "condition", "color"];
 
 export function referenceOf(item) {
     return {
         brand: item.brand && item.brand !== "N/A" ? item.brand : "",
         size: item.size && item.size !== "N/A" ? item.size : "",
+        condition: item.status && item.status !== "N/A" ? item.status : "",
         colors: detectColors(item.title),
     };
 }
@@ -106,6 +110,7 @@ export function criteriaLevels(ref) {
     const has = {
         brand: !!ref.brand,
         size: !!ref.size,
+        condition: !!ref.condition,
         color: ref.colors.length > 0,
     };
     const crit = CRITERIA_ORDER.filter((c) => has[c]);
@@ -113,12 +118,14 @@ export function criteriaLevels(ref) {
     const minLength = has.brand ? 1 : 0;
     const levels = [];
     for (let k = crit.length; k >= minLength; k--) levels.push(crit.slice(0, k));
-    return levels; // e.g. [[brand,size,color],[brand,size],[brand]]
+    return levels; // e.g. [[brand,size,condition,color],[brand,size,condition],[brand,size],[brand]]
 }
 
 export function matches(entry, ref, crit) {
     if (crit.includes("brand") && strip(entry.brand) !== strip(ref.brand)) return false;
     if (crit.includes("size") && strip(entry.size).replace(/\s+/g, "") !== strip(ref.size).replace(/\s+/g, "")) return false;
+    // Same site/locale for the item and its comparables: condition labels match verbatim, no synonym table needed.
+    if (crit.includes("condition") && strip(entry.condition) !== strip(ref.condition)) return false;
     if (crit.includes("color") && !entry.colors.some((c) => ref.colors.includes(c))) return false;
     return true;
 }
@@ -127,6 +134,7 @@ export function describeCriteria(crit, ref) {
     const label = {
         brand: `marque ${ref.brand}`,
         size: `taille ${ref.size}`,
+        condition: `état ${ref.condition}`,
         color: `couleur ${ref.colors.join("/")}`,
     };
     return crit.map((c) => label[c]);
@@ -140,6 +148,27 @@ export function median(values) {
     const s = [...values].sort((a, b) => a - b);
     const mid = Math.floor(s.length / 2);
     return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/**
+ * Drop prices outside [Q1 - 1.5*IQR, Q3 + 1.5*IQR] (classic Tukey fence).
+ * A miscategorized or mispriced listing can otherwise drag the median and
+ * especially min/max far from the real market price.
+ * Left untouched below 8 values: too few to tell an outlier from real variance.
+ */
+export function trimOutliers(values) {
+    if (values.length < 8) return values;
+
+    const s = [...values].sort((a, b) => a - b);
+    const q1 = s[Math.floor(s.length * 0.25)];
+    const q3 = s[Math.ceil(s.length * 0.75) - 1];
+    const iqr = q3 - q1;
+    if (iqr === 0) return s;
+
+    const lo = q1 - 1.5 * iqr;
+    const hi = q3 + 1.5 * iqr;
+    const filtered = s.filter((v) => v >= lo && v <= hi);
+    return filtered.length ? filtered : s;
 }
 
 // Split text into search words. "&" stays in the word (H&M, M&S).
@@ -179,7 +208,11 @@ export function buildResult({ cost, prices, s, query = "", criteria = [] }) {
     const n = prices.length;
     if (n === 0) return null;
 
-    const market = median(prices);
+    // n (sample sufficiency check below) stays the raw comparable count;
+    // only the market stats are computed on the outlier-trimmed set.
+    const cleaned = trimOutliers(prices);
+
+    const market = median(cleaned);
     const resale = market * (1 - s.decote / 100);
     const profit = resale - cost;
     const pct = (profit / cost) * 100;
@@ -194,8 +227,9 @@ export function buildResult({ cost, prices, s, query = "", criteria = [] }) {
         level, pct, market, resale, profit, n, cost, query, criteria,
         decote: s.decote,
         maxPct: s.maxPct,
-        min: Math.min(...prices),
-        max: Math.max(...prices),
+        min: Math.min(...cleaned),
+        max: Math.max(...cleaned),
+        outliersRemoved: n - cleaned.length,
     };
 }
 
@@ -227,10 +261,12 @@ export function formatProfitField(p, currency = "EUR") {
             ? `${lv.emoji} **${lv.label}**\n🚫 Le taux (${sign}${p.pct.toFixed(0)} %) dépasse la limite de ${p.maxPct} % : ne te fie pas à ce calcul.`
             : `${lv.emoji} **${lv.label}** · ${sign}${p.pct.toFixed(0)} %`;
 
+    const outliersNote = p.outliersRemoved > 0 ? ` (${p.outliersRemoved} valeur(s) aberrante(s) exclue(s))` : "";
+
     const lines = [
         `Recherche utilisée : "${query}"`,
         `Critères           : ${crit}`,
-        `Comparables        : ${p.n} (min ${m(p.min)} / max ${m(p.max)})`,
+        `Comparables        : ${p.n} (min ${m(p.min)} / max ${m(p.max)})${outliersNote}`,
         `Prix médian marché : ${m(p.market)}`,
         `Revente estimée    : ${m(p.resale)} (après décote ${p.decote} %)`,
         `Coût d'achat total : ${m(p.cost)} (prix + protection acheteur)`,

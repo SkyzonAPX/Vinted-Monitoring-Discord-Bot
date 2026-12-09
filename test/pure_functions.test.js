@@ -9,8 +9,10 @@ import {
     parseListing,
     buildQueryVariants,
     median,
+    trimOutliers,
     criteriaLevels,
     matches,
+    referenceOf,
     buildResult,
 } from "../src/services/profit_service.js";
 
@@ -60,18 +62,41 @@ test("median works", () => {
     assert.equal(median([]), null);
 });
 
-test("criteriaLevels requires brand when known", () => {
-    const ref = { brand: "Nike", size: "42", colors: ["noir"] };
+test("criteriaLevels requires brand when known, drops color/condition before size", () => {
+    const ref = { brand: "Nike", size: "42", condition: "Bon état", colors: ["noir"] };
     const levels = criteriaLevels(ref);
     assert.ok(levels.every((l) => l.includes("brand")));
+    assert.deepEqual(levels[0], ["brand", "size", "condition", "color"]);
+    assert.deepEqual(levels.at(-1), ["brand"]);
 });
 
-test("matches filters by criteria", () => {
-    const ref = { brand: "Nike", size: "42", colors: ["noir"] };
-    const entry = { brand: "Nike", size: "42", colors: ["noir"] };
-    assert.equal(matches(entry, ref, ["brand", "size", "color"]), true);
-    const other = { brand: "Adidas", size: "42", colors: ["noir"] };
+test("referenceOf exposes the item's condition", () => {
+    const ref = referenceOf({ brand: "Nike", size: "42", status: "Très bon état", title: "Air Max noires" });
+    assert.equal(ref.condition, "Très bon état");
+    const noCondition = referenceOf({ brand: "Nike", size: "42", status: "N/A", title: "Air Max" });
+    assert.equal(noCondition.condition, "");
+});
+
+test("matches filters by criteria, including condition", () => {
+    const ref = { brand: "Nike", size: "42", condition: "Bon état", colors: ["noir"] };
+    const entry = { brand: "Nike", size: "42", condition: "Bon état", colors: ["noir"] };
+    assert.equal(matches(entry, ref, ["brand", "size", "condition", "color"]), true);
+    const other = { brand: "Adidas", size: "42", condition: "Bon état", colors: ["noir"] };
     assert.equal(matches(other, ref, ["brand"]), false);
+    const wornOut = { brand: "Nike", size: "42", condition: "Satisfaisant", colors: ["noir"] };
+    assert.equal(matches(wornOut, ref, ["brand", "condition"]), false);
+    assert.equal(matches(wornOut, ref, ["brand"]), true);
+});
+
+test("trimOutliers leaves small samples untouched", () => {
+    assert.deepEqual(trimOutliers([10, 12, 11, 500]), [10, 12, 11, 500]);
+});
+
+test("trimOutliers removes a far-off price once the sample is large enough", () => {
+    const prices = [10, 11, 12, 10, 11, 12, 10, 11, 1000];
+    const cleaned = trimOutliers(prices);
+    assert.ok(!cleaned.includes(1000));
+    assert.equal(cleaned.length, prices.length - 1);
 });
 
 test("buildResult computes profit badge", () => {
@@ -83,4 +108,17 @@ test("buildResult computes profit badge", () => {
     assert.ok(p);
     assert.ok(typeof p.pct === "number");
     assert.equal(p.n, 3);
+    assert.equal(p.outliersRemoved, 0);
+});
+
+test("buildResult keeps n as the raw comparable count but computes stats on the cleaned sample", () => {
+    const s = {
+        enabled: true, decote: 15, green: 30, orange: 10, minComparables: 2, maxPct: 200,
+        ttlMs: 1000, timeoutMs: 1000,
+    };
+    const prices = [10, 11, 12, 10, 11, 12, 10, 11, 1000];
+    const p = buildResult({ cost: 50, prices, s, query: "q", criteria: ["brand"] });
+    assert.equal(p.n, prices.length); // sufficiency check uses the raw count
+    assert.equal(p.outliersRemoved, 1);
+    assert.ok(p.max < 1000); // but the market stats ignore the outlier
 });
