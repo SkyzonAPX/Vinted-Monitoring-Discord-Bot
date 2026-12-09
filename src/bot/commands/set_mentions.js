@@ -55,7 +55,7 @@ export async function execute(interaction) {
             }
 
             const user = await crud.getUserByDiscordId(discordId);
-            const channel = crud.isUserOwnerOfChannel(user.channels, channelId);
+            const channel = await crud.isUserOwnerOfChannel(user.channels, channelId);
             if (!channel) {
                 await sendErrorEmbed(interaction, t(l, 'channel-not-found'));
                 return;
