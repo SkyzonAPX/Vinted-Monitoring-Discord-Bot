@@ -1,13 +1,9 @@
-import { User, VintedChannel } from "./database.js";
-import { EventEmitter } from "node:events";
+import { User, VintedChannel, eventEmitter } from "./database.js";
 
 import ConfigurationManager from "./utils/config_manager.js";
-import { set } from "mongoose";
 
 const userDefaultConfig = ConfigurationManager.getUserConfig
 const discordAdminId = ConfigurationManager.getDiscordConfig.admin_id;
-
-const eventEmitter = new EventEmitter();
 
 // CRUD Operations for User
 
@@ -18,9 +14,7 @@ const eventEmitter = new EventEmitter();
  */
 async function createUser({ discordId, preferences = {}, channels = [], lastUpdated = new Date() }) {
     const user = new User({ discordId, preferences, channels, lastUpdated, maxChannels: userDefaultConfig.max_private_channels_default });
-    const result = await user.save();
-    eventEmitter.emit('updated');
-    return result;
+    return await user.save();
 }
 
 async function findChannelInDatabase(channel_id) {
@@ -77,9 +71,7 @@ async function getUserByDiscordId(discordId) {
  */
 async function updateUser(id, { discordId, preferences, channels, lastUpdated, timeMonitored }) {
     const update = { discordId, preferences, channels, lastUpdated, timeMonitored };
-    const result = await User.findByIdAndUpdate(id, update, { new: true });
-    eventEmitter.emit('updated');
-    return result;
+    return await User.findByIdAndUpdate(id, update, { new: true });
 }
 
 /**
@@ -94,9 +86,7 @@ async function setUserMaxChannels(discordId, maxChannels) {
         throw new Error('User not found');
     }
     user.maxChannels = maxChannels;
-    const result = await user.save();
-    eventEmitter.emit('updated');
-    return result;
+    return await user.save();
 }
 
 /**
@@ -129,7 +119,6 @@ async function setPreferenceKey(model, idKey, idValue, key, value) {
         await entity.save();
     }
 
-    eventEmitter.emit('updated');
     return entity;
 }
 
@@ -152,7 +141,6 @@ async function addToPreferenceKey(model, idKey, idValue, key, value) {
         await entity.save();
     }
 
-    eventEmitter.emit('updated');
     return entity;
 }
 
@@ -173,7 +161,6 @@ async function removeFromPreferenceKey(model, idKey, idValue, key, value) {
         }
     }
 
-    eventEmitter.emit('updated');
     return entity;
 }
 
@@ -223,9 +210,7 @@ async function removeVintedChannelPreference(channelId, key, value) {
  */
 async function createVintedChannel({ channelId, lastUpdated = new Date(), name, url = null, isMonitoring = true, type = 'public', user = null, preferences = {}}) {
     const vintedChannel = new VintedChannel({ channelId, lastUpdated, name, url, isMonitoring, type, user, preferences });
-    const result = await vintedChannel.save();
-    eventEmitter.emit('updated');
-    return result;
+    return await vintedChannel.save();
 }
 
 /**
@@ -257,9 +242,7 @@ async function getAllMonitoredVintedChannels() {
  */
 async function updateVintedChannel(id, { channelId, lastUpdated, name, url, isMonitoring, type, user }) {
     const update = { channelId, lastUpdated, name, url, isMonitoring, type, user };
-    const result = await VintedChannel.findByIdAndUpdate(id, update, { new: true });
-    eventEmitter.emit('updated');
-    return result;
+    return await VintedChannel.findByIdAndUpdate(id, update, { new: true });
 }
 
 /**
@@ -272,7 +255,6 @@ async function startVintedChannelMonitoring(id, url, keywords = '') {
     const toUpdate = { isMonitoring: true, url, keywords };
     const channel = await VintedChannel.findByIdAndUpdate(id, toUpdate, { new: true });
     eventEmitter.emit('startMonitoring', channel);
-    eventEmitter.emit('updated');
     return channel;
 }
 
@@ -284,7 +266,6 @@ async function startVintedChannelMonitoring(id, url, keywords = '') {
 async function stopVintedChannelMonitoring(id) {
     const channel = await VintedChannel.findByIdAndUpdate(id, { isMonitoring: false }, { new: true });
     eventEmitter.emit('stopMonitoring', channel);
-    eventEmitter.emit('updated');
     return channel;
 }
 
@@ -294,9 +275,7 @@ async function stopVintedChannelMonitoring(id) {
  * @returns {Promise<Object>} - The deleted channel.
  */
 async function deleteVintedChannel(id) {
-    const result = await VintedChannel.findByIdAndDelete(id);
-    eventEmitter.emit('updated');
-    return result;
+    return await VintedChannel.findByIdAndDelete(id);
 }
 
 /**
@@ -321,7 +300,6 @@ async function addChannelToUser(userId, channelId) {
         user.channels.push(channelId);
         await user.save();
     }
-    eventEmitter.emit('updated');
 }
 
 /**
@@ -349,7 +327,6 @@ async function removeChannelFromUser(userId, channelId) {
         user.channels.pull(channelId);
         await user.save();
     }
-    eventEmitter.emit('updated');
 }
 
 // Export the CRUD operations and utility functions

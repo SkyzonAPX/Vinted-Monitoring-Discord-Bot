@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const commands = [];
 const commandFiles = fs.readdirSync(path.join(__dirname, 'commands')).filter(file => file.endsWith('.js'));
+const commandNames = new Set(commandFiles.map(file => path.basename(file, '.js')));
 
 async function loadCommands() {
     for (const file of commandFiles) {
@@ -37,7 +38,12 @@ export async function handleCommands(interaction) {
 
     Logger.info(`Received command: ${interaction.commandName}`);
 
-    try {   
+    if (!commandNames.has(interaction.commandName)) {
+        Logger.error(`Unknown command: ${interaction.commandName}`);
+        return;
+    }
+
+    try {
         const module = await import(`./commands/${interaction.commandName}.js`);
         await module.execute(interaction);
     } catch (error) {

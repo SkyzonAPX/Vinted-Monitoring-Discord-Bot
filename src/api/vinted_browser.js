@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import ConfigurationManager from "../utils/config_manager.js";
 import Logger from "../utils/logger.js";
 import { extractItemInfo } from "./item_page_extractor.js";
+import ProxyManager from "../utils/http_utils.js";
 
 const extension =
     ConfigurationManager.getAlgorithmSetting.vinted_api_domain_extension;
@@ -10,11 +11,39 @@ const VINTED_URL = `https://www.vinted.${extension}`;
 // Since September 2026 the catalogue lives on its own host.
 const API_URL = `https://api.vinted.${extension}`;
 
+// Opt-in: route the whole Vinted session (cookies included) through one proxy.
+// Picked once per browser launch; rotating mid-session would invalidate the
+// Cloudflare/access_token_web cookies, so refreshVintedSession() keeps it.
+const USE_PROXY_FOR_VINTED = process.env.VINTED_USE_PROXY === "1";
+
 let browser = null;
 let context = null;
 let page = null;
 let initPromise = null;
 let refreshPromise = null;
+
+/** Playwright only supports http/https/socks5 proxy schemes. */
+function toPlaywrightProxy(proxy) {
+    if (!proxy) return undefined;
+    const scheme = proxy.isHttp ? proxy.method : "socks5";
+    return {
+        server: `${scheme}://${proxy.ip}:${proxy.port}`,
+        ...(proxy.username ? { username: proxy.username, password: proxy.password } : {}),
+    };
+}
+
+async function pickVintedProxy() {
+    if (!USE_PROXY_FOR_VINTED) return undefined;
+
+    const proxy = await ProxyManager.getNewProxy();
+    if (!proxy) {
+        Logger.error("VINTED_USE_PROXY=1 but no proxy is available; launching without a proxy.");
+        return undefined;
+    }
+
+    Logger.info(`Using proxy ${proxy.ip}:${proxy.port} for the Vinted session`);
+    return toPlaywrightProxy(proxy);
+}
 
 async function openCatalogPage() {
     await page.goto(`${VINTED_URL}/catalog`, {
@@ -32,7 +61,8 @@ export async function initVintedBrowser() {
     initPromise = (async () => {
         Logger.info("Starting Vinted Playwright browser");
 
-        browser = await chromium.launch({ headless: true });
+        const proxy = await pickVintedProxy();
+        browser = await chromium.launch({ headless: true, ...(proxy ? { proxy } : {}) });
         context = await browser.newContext({
             locale: "fr-FR",
             userAgent:
